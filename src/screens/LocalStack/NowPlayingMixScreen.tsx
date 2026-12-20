@@ -1,31 +1,19 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
-import {
-  ActivityIndicator,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import TrackPlayer, {
-  Event,
-  State,
-  usePlaybackState,
-  useProgress,
-} from 'react-native-track-player';
+import TrackPlayer, { Event, State, usePlaybackState, useProgress } from 'react-native-track-player';
 import type { LocalStackParamList } from '../LocalScreen';
 import { ThemeColors, useTheme } from '../../theme/ThemeContext';
 import { useMixes } from '../../context/MixesContext';
+import { usePlayback, type PlaybackStartInput } from '../../context/PlaybackContext';
+import Ionicons from 'react-native-vector-icons/Ionicons';
 import {
-  usePlayback,
-  type PlaybackStartInput,
-} from '../../context/PlaybackContext';
+  MIX_TRANSITIONS,
+  getMixTransition,
+  resolveMixTransition,
+  type MixTransitionId,
+} from '../../utils/mixTransition';
 
 type Props = NativeStackScreenProps<LocalStackParamList, 'NowPlayingMix'>;
 
@@ -40,7 +28,7 @@ export default function NowPlayingMixScreen({ navigation, route }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { getMix } = useMixes();
-  const { startPlayback, updateFadeOut } = usePlayback();
+  const { startPlayback, updateTransition } = usePlayback();
   const {
     mixId,
     tracks: routeTracks,
@@ -48,10 +36,15 @@ export default function NowPlayingMixScreen({ navigation, route }: Props) {
     sourceTitle,
     isMix,
     fadeOutSec: routeFadeOutSec,
+    transition: routeTransition,
   } = route.params;
   const savedMix = mixId ? getMix(mixId) : undefined;
   const isMixSession = isMix ?? !!savedMix;
   const mixFadeSec = routeFadeOutSec ?? savedMix?.fadeOutSec ?? 3;
+  const initialTransition = resolveMixTransition(
+    routeTransition ?? savedMix?.transition,
+    isMixSession ? mixFadeSec : 0,
+  );
   const sourceLabel =
     sourceTitle ?? savedMix?.name ?? (mixId ? `MIX #${mixId}` : 'Phone Music');
 
@@ -69,9 +62,10 @@ export default function NowPlayingMixScreen({ navigation, route }: Props) {
             title: sourceLabel,
             mixId: isMixSession ? mixId : undefined,
             fadeOutSec: isMixSession ? mixFadeSec : 0,
+            transition: initialTransition,
             startIndex,
           },
-    [queue, sourceLabel, isMixSession, mixId, mixFadeSec, startIndex],
+    [queue, sourceLabel, isMixSession, mixId, mixFadeSec, initialTransition, startIndex],
   );
 
   const [index, setIndex] = useState(() =>
@@ -79,9 +73,10 @@ export default function NowPlayingMixScreen({ navigation, route }: Props) {
   );
   const [loading, setLoading] = useState(queue.length > 0);
   const [error, setError] = useState<string | null>(null);
-  const [fadeOut, setFadeOutState] = useState(
-    isMixSession && mixFadeSec > 0,
+  const [transition, setTransitionState] = useState<MixTransitionId>(
+    initialTransition,
   );
+  const [showTransitions, setShowTransitions] = useState(false);
   const [barWidth, setBarWidth] = useState(0);
 
   const progress = useProgress(250);
@@ -193,14 +188,15 @@ export default function NowPlayingMixScreen({ navigation, route }: Props) {
     };
   }, [progress.position, loading, error, queue.length]);
 
-  // Keep the background controller's fade-out setting in sync with the UI.
+  // Keep the background controller's transition setting in sync with the UI.
   useEffect(() => {
-    setFadeOutState(isMixSession && mixFadeSec > 0);
-  }, [isMixSession, mixFadeSec]);
+    setTransitionState(initialTransition);
+  }, [initialTransition]);
 
   useEffect(() => {
-    updateFadeOut(fadeOut);
-  }, [fadeOut, updateFadeOut]);
+    if (!isMixSession) return;
+    updateTransition(transition);
+  }, [isMixSession, transition, updateTransition]);
 
   const goTo = useCallback(
     async (targetIdx: number) => {
@@ -261,7 +257,9 @@ export default function NowPlayingMixScreen({ navigation, route }: Props) {
   const renderTopBar = () => (
     <View style={styles.topBar}>
       <TouchableOpacity onPress={() => navigation.goBack()}>
-        <Text style={styles.closeText}>⌄ Hide</Text>
+        <Text style={styles.closeText}>
+          <Ionicons name='chevron-down' size={25} />
+        </Text>
       </TouchableOpacity>
       <Text style={styles.mixLabel} numberOfLines={1}>
         {sourceLabel}
@@ -415,16 +413,65 @@ export default function NowPlayingMixScreen({ navigation, route }: Props) {
         </TouchableOpacity>
       </View>
 
-      {/* Fade-Out Toggle */}
+      {/* Transition Picker */}
       {isMixSession && (
-        <TouchableOpacity
-          style={[styles.fadePill, fadeOut && styles.fadePillActive]}
-          onPress={() => setFadeOutState(current => !current)}
-        >
-          <Text style={[styles.fadeText, fadeOut && styles.fadeTextActive]}>
-            Smooth Fade-Out (3s): {fadeOut ? 'ON' : 'OFF'}
-          </Text>
-        </TouchableOpacity>
+        <>
+          <TouchableOpacity
+            style={[styles.fadePill, transition !== 'none' && styles.fadePillActive]}
+            onPress={() => setShowTransitions(true)}
+          >
+            <Text style={[styles.fadeText, transition !== 'none' && styles.fadeTextActive]}>
+              Transition: {getMixTransition(transition).shortLabel}
+            </Text>
+          </TouchableOpacity>
+
+          <Modal
+            transparent
+            visible={showTransitions}
+            animationType="fade"
+            onRequestClose={() => setShowTransitions(false)}
+          >
+            <Pressable style={styles.modalOverlay} onPress={() => setShowTransitions(false)}>
+              <Pressable style={styles.modalCard} onPress={() => {}}>
+                <Text style={styles.modalTitle}>Song transition</Text>
+                <Text style={styles.modalSub}>Choose how songs end when auto-skip is on.</Text>
+                <ScrollView style={styles.modalList}>
+                  {MIX_TRANSITIONS.map(option => {
+                    const selected = option.id === transition;
+                    return (
+                      <TouchableOpacity
+                        key={option.id}
+                        style={[styles.optionRow, selected && styles.optionRowSelected]}
+                        onPress={() => {
+                          setTransitionState(option.id);
+                          setShowTransitions(false);
+                        }}
+                      >
+                        <View style={styles.optionTextWrap}>
+                          <Text style={[styles.optionLabel, selected && styles.optionLabelSelected]}>
+                            {option.label}
+                          </Text>
+                          {option.durationSec > 0 ? (
+                            <Text style={styles.optionMeta}>
+                              {option.curve === 'easeIn'
+                                ? 'Holds volume, then drops near the end'
+                                : option.curve === 'easeOut'
+                                ? 'Fades early with a gentle tail'
+                                : 'Steady volume fade'}
+                            </Text>
+                          ) : (
+                            <Text style={styles.optionMeta}>Cut to next song at the timer</Text>
+                          )}
+                        </View>
+                        {selected && <Text style={styles.optionCheck}>✓</Text>}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </Pressable>
+            </Pressable>
+          </Modal>
+        </>
       )}
     </SafeAreaView>
   );
@@ -586,4 +633,41 @@ const createStyles = (colors: ThemeColors) =>
     },
     fadeText: { color: colors.textSubtle, fontSize: 13, fontWeight: '700' },
     fadeTextActive: { color: colors.accent },
+    modalOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.45)',
+      justifyContent: 'flex-end',
+    },
+    modalCard: {
+      backgroundColor: colors.background,
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
+      padding: 18,
+      maxHeight: '72%',
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    modalTitle: { color: colors.text, fontSize: 18, fontWeight: '800' },
+    modalSub: { color: colors.textSubtle, fontSize: 13, marginTop: 4, marginBottom: 12 },
+    modalList: { marginBottom: 4 },
+    optionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 12,
+      paddingHorizontal: 10,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      marginBottom: 8,
+    },
+    optionRowSelected: {
+      borderColor: colors.accent,
+      backgroundColor: colors.accentSoft,
+    },
+    optionTextWrap: { flex: 1, marginRight: 10 },
+    optionLabel: { color: colors.text, fontSize: 14, fontWeight: '700' },
+    optionLabelSelected: { color: colors.accent },
+    optionMeta: { color: colors.textSubtle, fontSize: 12, marginTop: 3 },
+    optionCheck: { color: colors.accent, fontSize: 16, fontWeight: '800' },
   });

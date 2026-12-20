@@ -94,6 +94,7 @@ export default function MiniPlayer({ navigationRef }: Props) {
         sourceTitle: session.title,
         isMix: !!session.mixId,
         fadeOutSec: session.fadeOutSec,
+        transition: session.transition,
       },
     });
   };

@@ -1,13 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  FlatList,
-  StyleSheet,
-  ActivityIndicator,
-} from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { ThemeColors, useTheme } from '../theme/ThemeContext';
@@ -15,6 +7,7 @@ import type { MixTrack } from '../type/mix';
 import { useAudioLibrary } from '../context/AudioLibraryContext';
 import { useMixes } from '../context/MixesContext';
 import type { DeviceAudioFile } from '../native/AudioLibrary';
+import Ionicons from 'react-native-vector-icons/Ionicons';
 
 // Shared Stack Param List for your Local Tab
 export type LocalStackParamList = {
@@ -37,6 +30,7 @@ export type LocalStackParamList = {
     sourceTitle?: string;
     isMix?: boolean;
     fadeOutSec?: number;
+    transition?: string;
   };
 };
 
@@ -206,7 +200,9 @@ export default function LocalHomeScreen({ navigation }: Props) {
                     : 'Scan device files & pick songs to add'}
                 </Text>
               </View>
-              <Text style={styles.chevron}>›</Text>
+              <Text style={styles.chevron}>
+                <Ionicons name='chevron-forward' size={25} />
+              </Text>
             </TouchableOpacity>
 
             {/* Saved Mixes Section */}

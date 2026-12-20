@@ -17,6 +17,12 @@ import type { MixTrack, SavedMix } from '../../type/mix';
 import { ThemeColors, useTheme } from '../../theme/ThemeContext';
 import { useMixes } from '../../context/MixesContext';
 import { usePlayback } from '../../context/PlaybackContext';
+import {
+  MIX_TRANSITIONS,
+  getMixTransition,
+  resolveMixTransition,
+  type MixTransitionId,
+} from '../../utils/mixTransition';
 
 type Props = NativeStackScreenProps<LocalStackParamList, 'CreateEditMix'>;
 
@@ -41,6 +47,10 @@ export default function CreateEditMixScreen({ navigation, route }: Props) {
   const [tracks, setTracks] = useState<MixTrack[]>(
     incomingTracks ?? savedMix?.tracks ?? [],
   );
+  const [transition, setTransition] = useState<MixTransitionId>(
+    resolveMixTransition(savedMix?.transition, savedMix?.fadeOutSec),
+  );
+  const [showTransitions, setShowTransitions] = useState(false);
   const [editingTrack, setEditingTrack] = useState<MixTrack | null>(null);
   const [customTimerInput, setCustomTimerInput] = useState('');
 
@@ -65,6 +75,10 @@ export default function CreateEditMixScreen({ navigation, route }: Props) {
     }
   }, [incomingTracks]);
 
+  useEffect(() => {
+    setTransition(resolveMixTransition(savedMix?.transition, savedMix?.fadeOutSec));
+  }, [savedMix?.id, savedMix?.transition, savedMix?.fadeOutSec]);
+
   const handleStartMix = () => {
     if (tracks.length === 0) return;
     const id = mixId ?? `mix-${Date.now()}`;
@@ -72,7 +86,8 @@ export default function CreateEditMixScreen({ navigation, route }: Props) {
       id,
       name: name.trim() || 'Untitled Mix',
       tracks,
-      fadeOutSec: savedMix?.fadeOutSec ?? 3,
+      fadeOutSec: transition === 'none' ? 0 : 3,
+      transition,
     };
     saveMix(mix);
     navigation.navigate('NowPlayingMix', {
@@ -81,6 +96,7 @@ export default function CreateEditMixScreen({ navigation, route }: Props) {
       sourceTitle: mix.name,
       isMix: true,
       fadeOutSec: mix.fadeOutSec,
+      transition: mix.transition,
     });
   };
 
@@ -194,6 +210,19 @@ export default function CreateEditMixScreen({ navigation, route }: Props) {
             <Text style={styles.presetBtnText}>All 0:45</Text>
           </TouchableOpacity>
         </View>
+
+        <TouchableOpacity
+          style={styles.transitionRow}
+          onPress={() => setShowTransitions(true)}
+        >
+          <View style={styles.transitionTextWrap}>
+            <Text style={styles.transitionLabel}>Transition</Text>
+            <Text style={styles.transitionValue}>
+              {getMixTransition(transition).label}
+            </Text>
+          </View>
+          <Text style={styles.transitionChevron}>›</Text>
+        </TouchableOpacity>
       </View>
 
       <DraggableFlatList
@@ -216,6 +245,55 @@ export default function CreateEditMixScreen({ navigation, route }: Props) {
           <Text style={styles.playBtnText}>Start Mix ({tracks.length})</Text>
         </TouchableOpacity>
       </View>
+
+      {/* Transition Picker Modal */}
+      <Modal
+        visible={showTransitions}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowTransitions(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Song transition</Text>
+            <Text style={styles.modalSub}>Choose how songs end when auto-skip is on.</Text>
+            {MIX_TRANSITIONS.map(option => {
+              const selected = option.id === transition;
+              return (
+                <TouchableOpacity
+                  key={option.id}
+                  style={[styles.optionRow, selected && styles.optionRowSelected]}
+                  onPress={() => {
+                    setTransition(option.id);
+                    setShowTransitions(false);
+                  }}
+                >
+                  <View style={styles.optionTextWrap}>
+                    <Text style={[styles.optionLabel, selected && styles.optionLabelSelected]}>
+                      {option.label}
+                    </Text>
+                    {option.durationSec > 0 ? (
+                      <Text style={styles.optionMeta}>
+                        {option.curve === 'easeIn'
+                          ? 'Holds volume, then drops near the end'
+                          : option.curve === 'easeOut'
+                          ? 'Fades early with a gentle tail'
+                          : 'Steady volume fade'}
+                      </Text>
+                    ) : (
+                      <Text style={styles.optionMeta}>Cut to next song at the timer</Text>
+                    )}
+                  </View>
+                  {selected && <Text style={styles.optionCheck}>✓</Text>}
+                </TouchableOpacity>
+              );
+            })}
+            <TouchableOpacity style={styles.cancelBtn} onPress={() => setShowTransitions(false)}>
+              <Text style={styles.cancelText}>Done</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Per-Song Timer Modal */}
       <Modal
@@ -325,6 +403,41 @@ const createStyles = (colors: ThemeColors) =>
     alignItems: 'center',
   },
   presetBtnText: { color: colors.textMuted, fontWeight: '600', fontSize: 13 },
+  transitionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  transitionTextWrap: { flex: 1, marginRight: 10 },
+  transitionLabel: { color: colors.textSubtle, fontSize: 12, fontWeight: '700' },
+  transitionValue: { color: colors.text, fontSize: 14, fontWeight: '700', marginTop: 3 },
+  transitionChevron: { color: colors.textSubtle, fontSize: 22, fontWeight: '600' },
+  optionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceAlt,
+    marginBottom: 8,
+  },
+  optionRowSelected: {
+    borderColor: colors.accent,
+    backgroundColor: colors.accentSoft,
+  },
+  optionTextWrap: { flex: 1, marginRight: 10 },
+  optionLabel: { color: colors.text, fontSize: 14, fontWeight: '700' },
+  optionLabelSelected: { color: colors.accent },
+  optionMeta: { color: colors.textSubtle, fontSize: 12, marginTop: 3 },
+  optionCheck: { color: colors.accent, fontSize: 16, fontWeight: '800' },
   list: { paddingHorizontal: 14, paddingBottom: 92 },
   listWithPlayer: { paddingBottom: 162 },
   row: {

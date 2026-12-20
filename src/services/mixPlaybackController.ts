@@ -1,11 +1,14 @@
 import TrackPlayer, { Event } from 'react-native-track-player';
 import type { MixTrack } from '../type/mix';
-
-const FADE_OUT_WINDOW_SEC = 3;
+import {
+  resolveMixTransition,
+  transitionVolume,
+  type MixTransitionId,
+} from '../utils/mixTransition';
 
 let controllerActive = false;
 let activeTracks: MixTrack[] = [];
-let fadeOutEnabled = true;
+let transitionId: MixTransitionId = 'fade-3';
 let lastVolume = 1;
 let armedIndex = -1;
 let skipInFlight = false;
@@ -18,11 +21,12 @@ let subscriptions: Array<{ remove: () => void }> = [];
  */
 export function startMixPlaybackController(
   tracks: MixTrack[],
-  initialFadeOut: boolean,
+  initialTransition: string | undefined,
+  fallbackFadeOutSec?: number,
 ) {
   stopMixPlaybackController();
   activeTracks = tracks;
-  fadeOutEnabled = initialFadeOut;
+  transitionId = resolveMixTransition(initialTransition, fallbackFadeOutSec);
   lastVolume = 1;
   armedIndex = -1;
   skipInFlight = false;
@@ -65,9 +69,12 @@ export function stopMixPlaybackController() {
   skipInFlight = false;
 }
 
-export function setMixFadeOut(enabled: boolean) {
-  fadeOutEnabled = enabled;
-  if (!enabled && lastVolume !== 1) {
+export function setMixTransition(
+  nextTransition: string | undefined,
+  fallbackFadeOutSec?: number,
+) {
+  transitionId = resolveMixTransition(nextTransition, fallbackFadeOutSec);
+  if (transitionId === 'none' && lastVolume !== 1) {
     lastVolume = 1;
     TrackPlayer.setVolume(1).catch(() => {});
   }
@@ -105,10 +112,7 @@ async function tick(event: {
   const position = Math.max(0, event.position || 0);
 
   const remaining = targetSec - position;
-  const desiredVolume =
-    fadeOutEnabled && remaining > 0 && remaining <= FADE_OUT_WINDOW_SEC
-      ? Math.max(0.05, remaining / FADE_OUT_WINDOW_SEC)
-      : 1;
+  const desiredVolume = transitionVolume(transitionId, remaining);
   if (Math.abs(desiredVolume - lastVolume) > 0.02) {
     lastVolume = desiredVolume;
     TrackPlayer.setVolume(desiredVolume).catch(() => {});
