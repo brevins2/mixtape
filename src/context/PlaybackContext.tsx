@@ -10,10 +10,16 @@ import TrackPlayer, { RepeatMode, State } from 'react-native-track-player';
 import type { MixTrack } from '../type/mix';
 import { ensurePlayerReady } from '../services/player';
 import {
-  setMixFadeOut,
+  setMixTransition,
   startMixPlaybackController,
   stopMixPlaybackController,
 } from '../services/mixPlaybackController';
+import {
+  getMixTransition,
+  resolveMixTransition,
+  type MixTransitionId,
+} from '../utils/mixTransition';
+import { getTrackPlaybackWindow } from '../utils/playbackTiming';
 
 export type PlaybackSession = {
   id: string;
@@ -21,15 +27,19 @@ export type PlaybackSession = {
   title: string;
   mixId?: string;
   fadeOutSec: number;
+  transition: MixTransitionId;
   startIndex: number;
 };
 
-export type PlaybackStartInput = Omit<PlaybackSession, 'id'>;
+export type PlaybackStartInput = Omit<PlaybackSession, 'id' | 'transition'> & {
+  transition?: string;
+};
 
 type PlaybackContextValue = {
   session: PlaybackSession | null;
   startPlayback: (input: PlaybackStartInput) => Promise<void>;
-  updateFadeOut: (enabled: boolean) => void;
+  updateTransition: (transition: MixTransitionId) => void;
+  resetPlayback: () => Promise<void>;
 };
 
 const PlaybackContext = createContext<PlaybackContextValue | undefined>(
@@ -44,10 +54,14 @@ function buildSession(input: PlaybackStartInput): PlaybackSession | null {
     Math.max(0, Math.floor(input.startIndex || 0)),
     tracks.length - 1,
   );
+  const transition = resolveMixTransition(input.transition, input.fadeOutSec);
+  const fadeOutSec = getMixTransition(transition).durationSec;
   const trackKey = tracks
     .map(
       track =>
-        `${track.id}|${track.uri}|${track.playMode}|${track.customDurationSec ?? 0}`,
+        `${track.id}|${track.uri}|${track.playMode}|${
+          track.customDurationSec ?? 0
+        }|${track.startOffsetSec ?? 0}`,
     )
     .join('::');
   const id = `${input.mixId ?? 'phone'}::${input.title}::${startIndex}::${trackKey}`;
@@ -55,6 +69,8 @@ function buildSession(input: PlaybackStartInput): PlaybackSession | null {
   return {
     ...input,
     tracks,
+    transition,
+    fadeOutSec,
     startIndex,
     id,
   };
@@ -88,11 +104,37 @@ export function PlaybackProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<PlaybackSession | null>(null);
   const sessionRef = useRef<PlaybackSession | null>(null);
   const loadRef = useRef<Promise<void> | null>(null);
+  const playbackGenerationRef = useRef(0);
 
   const clearSession = useCallback((id: string) => {
     if (sessionRef.current?.id === id) {
       sessionRef.current = null;
       setSession(null);
+    }
+  }, []);
+
+  const resetPlayback = useCallback(async () => {
+    const generation = ++playbackGenerationRef.current;
+    sessionRef.current = null;
+    setSession(null);
+    stopMixPlaybackController();
+
+    const pendingLoad = loadRef.current;
+    if (pendingLoad) {
+      try {
+        await pendingLoad;
+      } catch {
+        // A failed load has already cleared its own session.
+      }
+    }
+
+    // A new playback request started while we waited; let it own the player.
+    if (generation !== playbackGenerationRef.current) return;
+
+    try {
+      await TrackPlayer.reset();
+    } catch {
+      // The player may not be initialized yet, but the session is cleared.
     }
   }, []);
 
@@ -112,26 +154,76 @@ export function PlaybackProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (sessionRef.current?.id === next.id && (await hasLiveQueue())) {
-        // Re-opening the full player must not restart the current song.
+        // Re-opening the full player must not restart the current song, but a
+        // newly selected transition still needs to take effect immediately.
+        const current = sessionRef.current;
+        if (current && current.id === next.id) {
+          if (
+            current.transition !== next.transition ||
+            current.fadeOutSec !== next.fadeOutSec
+          ) {
+            const updated: PlaybackSession = {
+              ...current,
+              transition: next.transition,
+              fadeOutSec: next.fadeOutSec,
+            };
+            sessionRef.current = updated;
+            setSession(updated);
+            setMixTransition(updated.transition, updated.fadeOutSec);
+          }
+        }
         return;
       }
 
+      const generation = ++playbackGenerationRef.current;
+      const isCurrent = () => generation === playbackGenerationRef.current;
       sessionRef.current = next;
       setSession(next);
 
       const load = (async () => {
         await ensurePlayerReady();
+        if (!isCurrent()) return;
+
         stopMixPlaybackController();
         await TrackPlayer.reset();
+        if (!isCurrent()) return;
+
         await TrackPlayer.add(next.tracks.map(toPlayerTrack));
         await TrackPlayer.setVolume(1);
         await TrackPlayer.setRepeatMode(RepeatMode.Queue);
         if (next.startIndex > 0) {
           await TrackPlayer.skip(next.startIndex);
         }
+        const initialStartSec = getTrackPlaybackWindow(
+          next.tracks[next.startIndex],
+        ).startSec;
+        if (initialStartSec > 0) {
+          await TrackPlayer.seekTo(initialStartSec);
+        }
+        if (!isCurrent()) {
+          await TrackPlayer.reset().catch(() => {});
+          return;
+        }
+
         await TrackPlayer.play();
-        startMixPlaybackController(next.tracks, next.fadeOutSec > 0);
-        setMixFadeOut(next.fadeOutSec > 0);
+        if (!isCurrent()) {
+          await TrackPlayer.reset().catch(() => {});
+          return;
+        }
+
+        // Apply the latest transition in case it was changed while the queue
+        // was still loading.
+        const latest = sessionRef.current;
+        const activeTransition =
+          latest?.id === next.id ? latest.transition : next.transition;
+        const activeFadeOutSec =
+          latest?.id === next.id ? latest.fadeOutSec : next.fadeOutSec;
+        startMixPlaybackController(
+          next.tracks,
+          activeTransition,
+          activeFadeOutSec,
+        );
+        setMixTransition(activeTransition, activeFadeOutSec);
       })();
 
       loadRef.current = load;
@@ -149,21 +241,22 @@ export function PlaybackProvider({ children }: { children: React.ReactNode }) {
     [clearSession],
   );
 
-  const updateFadeOut = useCallback((enabled: boolean) => {
+  const updateTransition = useCallback((transition: MixTransitionId) => {
     const current = sessionRef.current;
     if (!current) return;
     const updated: PlaybackSession = {
       ...current,
-      fadeOutSec: enabled ? current.fadeOutSec || 3 : 0,
+      transition,
+      fadeOutSec: getMixTransition(transition).durationSec,
     };
     sessionRef.current = updated;
     setSession(updated);
-    setMixFadeOut(enabled);
+    setMixTransition(updated.transition, updated.fadeOutSec);
   }, []);
 
   const value = useMemo<PlaybackContextValue>(
-    () => ({ session, startPlayback, updateFadeOut }),
-    [session, startPlayback, updateFadeOut],
+    () => ({ session, startPlayback, updateTransition, resetPlayback }),
+    [session, startPlayback, updateTransition, resetPlayback],
   );
 
   return (

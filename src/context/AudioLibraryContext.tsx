@@ -13,6 +13,10 @@ import {
   hasAudioPermission,
   requestAudioPermissions,
 } from '../utils/permissions';
+import {
+  sortAudioFiles,
+  type SongSortDirection,
+} from '../utils/songSort';
 
 export type AudioPermissionStatus = 'checking' | 'granted' | 'denied';
 
@@ -21,6 +25,8 @@ type AudioLibraryContextValue = {
   loading: boolean;
   error: string | null;
   permissionStatus: AudioPermissionStatus;
+  songSort: SongSortDirection;
+  toggleSongSort: () => void;
   requestPermission: () => Promise<void>;
   refresh: () => Promise<void>;
 };
@@ -39,14 +45,19 @@ export function AudioLibraryProvider({
   const [error, setError] = useState<string | null>(null);
   const [permissionStatus, setPermissionStatus] =
     useState<AudioPermissionStatus>('checking');
+  const [songSort, setSongSort] = useState<SongSortDirection>('az');
   const appState = useRef<string | null>(AppState.currentState ?? null);
+
+  const toggleSongSort = useCallback(() => {
+    setSongSort(prev => (prev === 'az' ? 'za' : 'az'));
+  }, []);
 
   const loadFiles = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const audioFiles = await getDeviceAudioFiles();
-      setFiles(audioFiles);
+      setFiles(sortAudioFiles(audioFiles));
     } catch (e) {
       setFiles([]);
       setError(
@@ -137,10 +148,21 @@ export function AudioLibraryProvider({
       loading,
       error,
       permissionStatus,
+      songSort,
+      toggleSongSort,
       requestPermission,
       refresh,
     }),
-    [files, loading, error, permissionStatus, requestPermission, refresh],
+    [
+      files,
+      loading,
+      error,
+      permissionStatus,
+      songSort,
+      toggleSongSort,
+      requestPermission,
+      refresh,
+    ],
   );
 
   return (

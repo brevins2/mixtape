@@ -17,6 +17,7 @@ import { useAudioLibrary } from '../../context/AudioLibraryContext';
 import { useMixes } from '../../context/MixesContext';
 import { usePlayback } from '../../context/PlaybackContext';
 import type { DeviceAudioFile } from '../../native/AudioLibrary';
+import { sortAudioFiles } from '../../utils/songSort';
 
 type Props = NativeStackScreenProps<LocalStackParamList, 'PhoneLibrary'>;
 
@@ -34,17 +35,26 @@ const toMixTrack = (file: DeviceAudioFile): MixTrack => ({
   durationSec: file.durationSec,
   playMode: 'full',
   customDurationSec: 0,
+  startOffsetSec: 0,
 });
 
 export default function PhoneLibraryScreen({ navigation, route }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { mode, mixId, mixName, tracks: routeTracks } = route.params;
+  const {
+    mode,
+    mixId,
+    mixName,
+    tracks: routeTracks,
+    transition: routeTransition,
+  } = route.params;
   const {
     files,
     loading,
     error,
     permissionStatus,
+    songSort,
+    toggleSongSort,
     requestPermission,
     refresh,
   } = useAudioLibrary();
@@ -63,15 +73,20 @@ export default function PhoneLibraryScreen({ navigation, route }: Props) {
     [existingTracks],
   );
 
+  const sortedFiles = useMemo(
+    () => sortAudioFiles(files, songSort),
+    [files, songSort],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return files;
-    return files.filter(
+    if (!q) return sortedFiles;
+    return sortedFiles.filter(
       f =>
         f.title.toLowerCase().includes(q) ||
         f.artist.toLowerCase().includes(q),
     );
-  }, [files, query]);
+  }, [sortedFiles, query]);
 
   const selectedCount = useMemo(
     () => Object.values(selectedIds).filter(Boolean).length,
@@ -97,16 +112,21 @@ export default function PhoneLibraryScreen({ navigation, route }: Props) {
   };
 
   const handleAddToMix = () => {
-    const pickedTracks = files
+    const pickedTracks = sortedFiles
       .filter(file => selectedIds[file.id] && !isAlreadyAdded(file))
       .map(toMixTrack)
       .filter(track => !existingKeys.has(track.uri || track.id));
 
-    navigation.navigate('CreateEditMix', {
-      mixId,
-      mixName: mixName ?? currentMix?.name,
-      tracks: [...existingTracks, ...pickedTracks],
-    });
+    navigation.popTo(
+      'CreateEditMix',
+      {
+        mixId,
+        mixName: mixName ?? currentMix?.name,
+        tracks: [...existingTracks, ...pickedTracks],
+        transition: routeTransition,
+      },
+      { merge: true },
+    );
   };
 
   if (loading || permissionStatus === 'checking') {
@@ -146,9 +166,23 @@ export default function PhoneLibraryScreen({ navigation, route }: Props) {
           value={query}
           onChangeText={setQuery}
         />
-        <Text style={styles.resultCount}>
-          {filtered.length} {filtered.length === 1 ? 'song' : 'songs'}
-        </Text>
+        <View style={styles.resultRow}>
+          <Text style={styles.resultCount}>
+            {filtered.length} {filtered.length === 1 ? 'song' : 'songs'}
+          </Text>
+          <TouchableOpacity
+            style={styles.sortBtn}
+            onPress={toggleSongSort}
+            accessibilityRole="button"
+            accessibilityLabel={`Sort songs ${
+              songSort === 'az' ? 'Z to A' : 'A to Z'
+            }`}
+          >
+            <Text style={styles.sortBtnText}>
+              {songSort === 'az' ? 'A-Z' : 'Z-A'}
+            </Text>
+          </TouchableOpacity>
+        </View>
         {mode === 'browse' && filtered.length > 0 && (
           <TouchableOpacity
             style={styles.playAllButton}
@@ -169,9 +203,10 @@ export default function PhoneLibraryScreen({ navigation, route }: Props) {
       )}
 
       <FlatList
+        style={styles.listContainer}
         data={filtered}
         keyExtractor={item => item.id}
-        contentContainerStyle={[styles.list, !!session && styles.listWithPlayer]}
+        contentContainerStyle={styles.list}
         ListEmptyComponent={
           <Text style={styles.emptyText}>
             {query
@@ -284,12 +319,24 @@ const createStyles = (colors: ThemeColors) =>
       borderWidth: 1,
       borderColor: colors.border,
     },
+    resultRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginTop: 8,
+      paddingHorizontal: 4,
+    },
     resultCount: {
       color: colors.textSubtle,
       fontSize: 12,
-      marginTop: 8,
-      marginLeft: 4,
     },
+    sortBtn: {
+      backgroundColor: colors.accentSoft,
+      paddingHorizontal: 9,
+      paddingVertical: 5,
+      borderRadius: 8,
+    },
+    sortBtnText: { color: colors.accent, fontSize: 12, fontWeight: '800' },
     playAllButton: {
       alignSelf: 'flex-start',
       marginTop: 10,
@@ -318,8 +365,8 @@ const createStyles = (colors: ThemeColors) =>
     },
     errorText: { color: colors.text, fontSize: 13, flex: 1 },
     retryLink: { color: colors.accent, fontSize: 13, fontWeight: '700' },
-    list: { paddingHorizontal: 14, paddingBottom: 90 },
-    listWithPlayer: { paddingBottom: 160 },
+    listContainer: { flex: 1 },
+    list: { paddingHorizontal: 14, paddingBottom: 12 },
     emptyText: {
       color: colors.textSubtle,
       fontSize: 13,
@@ -373,16 +420,14 @@ const createStyles = (colors: ThemeColors) =>
     artist: { color: colors.textSubtle, fontSize: 12, marginTop: 2 },
     duration: { color: colors.textSubtle, fontSize: 13 },
     footer: {
-      position: 'absolute',
-      left: 0,
-      right: 0,
-      bottom: 0,
-      padding: 14,
+      paddingHorizontal: 14,
+      paddingTop: 12,
+      paddingBottom: 14,
       backgroundColor: colors.background,
       borderTopWidth: 1,
       borderTopColor: colors.surface,
     },
-    footerWithPlayer: { bottom: 76 },
+    footerWithPlayer: { marginBottom: 76 },
     addBtn: {
       backgroundColor: colors.accent,
       height: 48,

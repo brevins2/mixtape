@@ -7,13 +7,7 @@
 
 import { useMemo, useRef } from 'react';
 import { StatusBar, StyleSheet, View } from 'react-native';
-import {
-  DarkTheme,
-  DefaultTheme,
-  NavigationContainer,
-  type NavigationContainerRef,
-  Theme as NavigationTheme,
-} from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, NavigationContainer, type NavigationContainerRef, Theme as NavigationTheme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -102,6 +96,7 @@ function AppNavigations() {
             paddingBottom: 8,
             paddingTop: 8,
             marginHorizontal: 8,
+            marginBottom: 10,
             elevation: 2,
             shadowColor: colors.shadow,
             shadowOpacity: 0.12,

@@ -12,6 +12,7 @@ import TrackPlayer, {
 import type { RootTabParamList } from '../navigation/type';
 import { usePlayback } from '../context/PlaybackContext';
 import { ThemeColors, useTheme } from '../theme/ThemeContext';
+import Ionicons from 'react-native-vector-icons/Ionicons';
 
 type Props = {
   navigationRef: React.RefObject<NavigationContainerRef<RootTabParamList> | null>;
@@ -33,7 +34,7 @@ function isFullPlayerFocused(state: NavigationState): boolean {
 export default function MiniPlayer({ navigationRef }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { session } = usePlayback();
+  const { session, resetPlayback } = usePlayback();
   const { state } = usePlaybackState();
   const activeTrack = useActiveTrack();
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
@@ -94,8 +95,13 @@ export default function MiniPlayer({ navigationRef }: Props) {
         sourceTitle: session.title,
         isMix: !!session.mixId,
         fadeOutSec: session.fadeOutSec,
+        transition: session.transition,
       },
     });
+  };
+
+  const closePlayer = () => {
+    resetPlayback().catch(() => {});
   };
 
   return (
@@ -128,7 +134,18 @@ export default function MiniPlayer({ navigationRef }: Props) {
         accessibilityRole="button"
         accessibilityLabel="Open player"
       >
-        <Text style={styles.expandText}>⌃</Text>
+        <Text style={styles.expandText}>
+          <Ionicons name='chevron-up' size={25} />
+        </Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.closeButton}
+        onPress={closePlayer}
+        accessibilityRole="button"
+        accessibilityLabel="Close player and stop playback"
+      >
+        <Ionicons name="close" size={22} color={colors.textSubtle} />
       </TouchableOpacity>
     </View>
   );
@@ -196,5 +213,14 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 20,
       fontWeight: '800',
       marginTop: -4,
+    },
+    closeButton: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: colors.surfaceAlt,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginLeft: 6,
     },
   });

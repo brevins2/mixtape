@@ -1,34 +1,33 @@
 import React, { useMemo, useState } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  FlatList,
-  StyleSheet,
-  ActivityIndicator,
-} from 'react-native';
+import { Alert, View, Text, TextInput, TouchableOpacity, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { ThemeColors, useTheme } from '../theme/ThemeContext';
-import type { MixTrack } from '../type/mix';
+import type { MixTrack, SavedMix } from '../type/mix';
 import { useAudioLibrary } from '../context/AudioLibraryContext';
 import { useMixes } from '../context/MixesContext';
+import { usePlayback } from '../context/PlaybackContext';
 import type { DeviceAudioFile } from '../native/AudioLibrary';
+import Ionicons from 'react-native-vector-icons/Ionicons';
+import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
+import { sortAudioFiles } from '../utils/songSort';
 
 // Shared Stack Param List for your Local Tab
 export type LocalStackParamList = {
   LocalHome: undefined;
+  MoodMix: undefined;
   CreateEditMix: {
     mixId?: string;
     mixName?: string;
     tracks?: MixTrack[];
+    transition?: string;
   };
   PhoneLibrary: {
     mode: 'browse' | 'pick';
     mixId?: string;
     mixName?: string;
     tracks?: MixTrack[];
+    transition?: string;
   };
   NowPlayingMix: {
     mixId?: string;
@@ -37,6 +36,7 @@ export type LocalStackParamList = {
     sourceTitle?: string;
     isMix?: boolean;
     fadeOutSec?: number;
+    transition?: string;
   };
 };
 
@@ -58,6 +58,7 @@ const toMixTrack = (file: DeviceAudioFile): MixTrack => ({
   durationSec: file.durationSec,
   playMode: 'full',
   customDurationSec: 0,
+  startOffsetSec: 0,
 });
 
 export default function LocalHomeScreen({ navigation }: Props) {
@@ -69,10 +70,13 @@ export default function LocalHomeScreen({ navigation }: Props) {
     loading,
     error,
     permissionStatus,
+    songSort,
+    toggleSongSort,
     requestPermission,
     refresh,
   } = useAudioLibrary();
-  const { mixes, getMix } = useMixes();
+  const { mixes, getMix, deleteMix } = useMixes();
+  const { session, resetPlayback } = usePlayback();
 
   const filteredMixes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -81,16 +85,17 @@ export default function LocalHomeScreen({ navigation }: Props) {
   }, [mixes, searchQuery]);
 
   const filteredSongs = useMemo(() => {
+    const sorted = sortAudioFiles(files, songSort);
     const q = searchQuery.trim().toLowerCase();
     if (q) {
-      return files.filter(
+      return sorted.filter(
         file =>
           file.title.toLowerCase().includes(q) ||
           file.artist.toLowerCase().includes(q),
       );
     }
-    return files.slice(0, 20);
-  }, [files, searchQuery]);
+    return sorted.slice(0, 20);
+  }, [files, searchQuery, songSort]);
 
   const isChecking =
     permissionStatus === 'checking' || (loading && files.length === 0);
@@ -103,6 +108,26 @@ export default function LocalHomeScreen({ navigation }: Props) {
       mixName: saved.name,
       tracks: saved.tracks,
     });
+  };
+
+  const confirmDeleteMix = (mix: SavedMix) => {
+    Alert.alert(
+      'Delete Mix',
+      `Delete "${mix.name}"? This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            deleteMix(mix.id);
+            if (session?.mixId === mix.id) {
+              resetPlayback().catch(() => {});
+            }
+          },
+        },
+      ],
+    );
   };
 
   const playPhoneQueue = (startIndex = 0) => {
@@ -191,6 +216,33 @@ export default function LocalHomeScreen({ navigation }: Props) {
               </View>
             )}
 
+            {/* Preset Mood Mixes */}
+            <TouchableOpacity
+              style={styles.moodBanner}
+              onPress={() => navigation.navigate('MoodMix')}
+              accessibilityRole="button"
+              accessibilityLabel="Create a mix from a preset mood"
+            >
+              <View style={styles.moodBannerIcon}>
+                <MaterialIcons
+                  name="mood"
+                  size={22}
+                  color={colors.accent}
+                />
+              </View>
+              <View style={styles.moodBannerText}>
+                <Text style={styles.moodBannerTitle}>Create from Mood</Text>
+                <Text style={styles.moodBannerSubtitle}>
+                  Pick a preset vibe and get a ready-to-play mix.
+                </Text>
+              </View>
+              <Ionicons
+                name="chevron-forward"
+                size={22}
+                color={colors.accent}
+              />
+            </TouchableOpacity>
+
             {/* Quick Navigation Card to Phone Library */}
             <TouchableOpacity
               style={styles.libraryBanner}
@@ -206,7 +258,9 @@ export default function LocalHomeScreen({ navigation }: Props) {
                     : 'Scan device files & pick songs to add'}
                 </Text>
               </View>
-              <Text style={styles.chevron}>›</Text>
+              <Text style={styles.chevron}>
+                <Ionicons name='chevron-forward' size={25} />
+              </Text>
             </TouchableOpacity>
 
             {/* Saved Mixes Section */}
@@ -240,21 +294,35 @@ export default function LocalHomeScreen({ navigation }: Props) {
                   ? `${formatTime(timed.customDurationSec)} / song`
                   : 'Full songs';
                 return (
-                  <TouchableOpacity
-                    style={styles.mixCard}
-                    onPress={() => openMix(item.id)}
-                  >
-                    <View style={styles.mixCardBadge}>
-                      <Text style={styles.mixCardBadgeText}>{badge}</Text>
+                  <View style={styles.mixCard}>
+                    <View style={styles.mixCardHeader}>
+                      <TouchableOpacity
+                        style={styles.mixCardBody}
+                        onPress={() => openMix(item.id)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Edit ${item.name}`}
+                      >
+                        <View style={styles.mixCardBadge}>
+                          <Text style={styles.mixCardBadgeText}>{badge}</Text>
+                        </View>
+                        <Text style={styles.mixCardTitle} numberOfLines={1}>
+                          {item.name}
+                        </Text>
+                        <Text style={styles.mixCardMeta}>
+                          {item.tracks.length}{' '}
+                          {item.tracks.length === 1 ? 'song' : 'songs'}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.mixDeleteBtn}
+                        onPress={() => confirmDeleteMix(item)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Delete ${item.name}`}
+                      >
+                        <Text style={styles.mixDeleteBtnText}>✕</Text>
+                      </TouchableOpacity>
                     </View>
-                    <Text style={styles.mixCardTitle} numberOfLines={1}>
-                      {item.name}
-                    </Text>
-                    <Text style={styles.mixCardMeta}>
-                      {item.tracks.length}{' '}
-                      {item.tracks.length === 1 ? 'song' : 'songs'}
-                    </Text>
-                  </TouchableOpacity>
+                  </View>
                 );
               }}
             />
@@ -262,9 +330,21 @@ export default function LocalHomeScreen({ navigation }: Props) {
             {/* Songs Section Header */}
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>
-                {searchQuery ? 'Matching Songs' : 'Recent Phone Songs'}
+                {searchQuery ? 'Matching Songs' : 'Phone Songs'}
               </Text>
               <View style={styles.sectionActions}>
+                <TouchableOpacity
+                  style={styles.sortBtn}
+                  onPress={toggleSongSort}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Sort songs ${
+                    songSort === 'az' ? 'Z to A' : 'A to Z'
+                  }`}
+                >
+                  <Text style={styles.sortBtnText}>
+                    {songSort === 'az' ? 'A-Z' : 'Z-A'}
+                  </Text>
+                </TouchableOpacity>
                 <TouchableOpacity onPress={() => playPhoneQueue(0)}>
                   <Text style={styles.sectionAction}>▶ Play</Text>
                 </TouchableOpacity>
@@ -393,6 +473,34 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 13,
       fontWeight: '700',
     },
+    moodBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.accentSoft,
+      borderWidth: 1,
+      borderColor: colors.accent,
+      marginHorizontal: 18,
+      padding: 14,
+      borderRadius: 14,
+      marginBottom: 14,
+    },
+    moodBannerIcon: {
+      width: 42,
+      height: 42,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginRight: 12,
+    },
+    moodBannerText: { flex: 1, marginRight: 8 },
+    moodBannerTitle: { color: colors.text, fontSize: 16, fontWeight: '800' },
+    moodBannerSubtitle: {
+      color: colors.textMuted,
+      fontSize: 13,
+      marginTop: 3,
+      lineHeight: 18,
+    },
     libraryBanner: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -417,8 +525,15 @@ const createStyles = (colors: ThemeColors) =>
       marginBottom: 12,
     },
     sectionTitle: { color: colors.text, fontSize: 18, fontWeight: '700' },
-    sectionActions: { flexDirection: 'row', gap: 14 },
+    sectionActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     sectionAction: { color: colors.accent, fontSize: 14, fontWeight: '600' },
+    sortBtn: {
+      backgroundColor: colors.accentSoft,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 8,
+    },
+    sortBtnText: { color: colors.accent, fontSize: 12, fontWeight: '800' },
     mixRow: { paddingHorizontal: 18, gap: 12, marginBottom: 24 },
     mixCard: {
       width: 156,
@@ -427,6 +542,24 @@ const createStyles = (colors: ThemeColors) =>
       padding: 14,
       borderWidth: 1,
       borderColor: colors.border,
+    },
+    mixCardHeader: { flexDirection: 'row', alignItems: 'flex-start' },
+    mixCardBody: { flex: 1 },
+    mixDeleteBtn: {
+      width: 24,
+      height: 24,
+      borderRadius: 12,
+      marginLeft: 4,
+      marginTop: -4,
+      marginRight: -4,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: colors.surfaceAlt,
+    },
+    mixDeleteBtnText: {
+      color: colors.danger,
+      fontSize: 13,
+      fontWeight: '800',
     },
     mixCardBadge: {
       alignSelf: 'flex-start',
