@@ -46,8 +46,10 @@ export function resolveMixTransition(
   if (transition && MIX_TRANSITIONS.some(option => option.id === transition)) {
     return transition as MixTransitionId;
   }
-  if (transition === undefined && fadeOutSec === undefined) return DEFAULT_MIX_TRANSITION;
-  return transitionFromFadeOutSec(fadeOutSec);
+  // Only fall back to the legacy duration when an explicit transition id is
+  // absent/invalid. A valid id must never be overwritten by a stale duration.
+  if (fadeOutSec !== undefined) return transitionFromFadeOutSec(fadeOutSec);
+  return DEFAULT_MIX_TRANSITION;
 }
 
 export function transitionVolume(

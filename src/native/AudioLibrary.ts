@@ -6,6 +6,7 @@ export type DeviceAudioFile = {
   artist: string;
   uri: string;
   durationSec: number;
+  genre?: string;
 };
 
 type AudioLibraryNativeModule = {

@@ -2,6 +2,7 @@ import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import LocalHomeScreen, { LocalStackParamList } from '../screens/LocalScreen';
 import CreateEditMixScreen from '../screens/LocalStack/CreateEditMixScreen';
+import MoodMixScreen from '../screens/LocalStack/MoodMixScreen';
 import PhoneLibraryScreen from '../screens/LocalStack/PhoneLibraryScreen';
 import NowPlayingMixScreen from '../screens/LocalStack/NowPlayingMixScreen';
 import { useTheme } from '../theme/ThemeContext';
@@ -24,6 +25,11 @@ export default function LocalStack() {
         name="LocalHome"
         component={LocalHomeScreen}
         options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="MoodMix"
+        component={MoodMixScreen}
+        options={{ title: 'Create from Mood' }}
       />
       <Stack.Screen
         name="CreateEditMix"

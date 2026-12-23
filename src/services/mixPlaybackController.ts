@@ -5,6 +5,7 @@ import {
   transitionVolume,
   type MixTransitionId,
 } from '../utils/mixTransition';
+import { getTrackPlaybackWindow } from '../utils/playbackTiming';
 
 let controllerActive = false;
 let activeTracks: MixTrack[] = [];
@@ -41,16 +42,27 @@ export function startMixPlaybackController(
         // Ignore transient player errors; next progress event will retry.
       }
     }),
-    TrackPlayer.addEventListener(Event.PlaybackActiveTrackChanged, () => {
-      if (!controllerActive) return;
-      // New track: disarm until we observe it near start.
-      armedIndex = -1;
-      skipInFlight = false;
-      if (lastVolume !== 1) {
-        lastVolume = 1;
-        TrackPlayer.setVolume(1).catch(() => {});
-      }
-    }),
+    TrackPlayer.addEventListener(
+      Event.PlaybackActiveTrackChanged,
+      event => {
+        if (!controllerActive) return;
+        // New track: disarm until we observe it near start.
+        armedIndex = -1;
+        skipInFlight = false;
+        if (lastVolume !== 1) {
+          lastVolume = 1;
+          TrackPlayer.setVolume(1).catch(() => {});
+        }
+        const nextIndex =
+          typeof event.index === 'number' ? event.index : -1;
+        const nextTrack = activeTracks[nextIndex];
+        if (!nextTrack) return;
+        const startSec = getTrackPlaybackWindow(nextTrack).startSec;
+        if (startSec > 0) {
+          TrackPlayer.seekTo(startSec).catch(() => {});
+        }
+      },
+    ),
   ];
 }
 
@@ -99,16 +111,11 @@ async function tick(event: {
   const track = activeTracks[activeIndex];
   if (!track) return;
 
-  const isTimed =
-    track.playMode === 'timer' && (track.customDurationSec ?? 0) > 0;
-  const fullDuration = Math.max(
+  const playbackWindow = getTrackPlaybackWindow(
+    track,
     event.duration || 0,
-    track.durationSec || 0,
-    1,
   );
-  const targetSec = isTimed
-    ? Math.min(track.customDurationSec, fullDuration)
-    : fullDuration;
+  const { startSec, endSec: targetSec, isTimed } = playbackWindow;
   const position = Math.max(0, event.position || 0);
 
   const remaining = targetSec - position;
@@ -125,7 +132,7 @@ async function tick(event: {
 
   // Only arm after observing this track near its start, preventing stale
   // progress from a previous track from skipping multiple songs.
-  if (position < targetSec - 0.5) {
+  if (position < targetSec - 0.5 || position <= startSec + 0.5) {
     armedIndex = activeIndex;
     return;
   }
@@ -141,7 +148,7 @@ async function tick(event: {
   armedIndex = -1;
   try {
     if (activeTracks.length <= 1) {
-      await TrackPlayer.seekTo(0);
+      await TrackPlayer.seekTo(startSec);
     } else {
       try {
         await TrackPlayer.skipToNext();

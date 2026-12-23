@@ -6,6 +6,7 @@ export type MixTrack = {
   durationSec: number;
   playMode: 'full' | 'timer';
   customDurationSec: number; // Used when playMode === 'timer'
+  startOffsetSec?: number; // Position where playback starts; missing = 0
 };
 
 export type SavedMix = {
